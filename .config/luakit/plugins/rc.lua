@@ -6,5 +6,8 @@ plugins.policy = "automatic" -- Choose "manual" to enable selection below.
                              -- By default is set to "automatic" to load
                              -- everything ignoring manual selection.
 plugins.plugins_to_load = {
-    "searchmenu"
+    "chrome_bookmarks",
+    "search_bar",
+    "searchmenu",
+    "visual"
 }

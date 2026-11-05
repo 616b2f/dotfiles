@@ -78,13 +78,15 @@ require "settings_chrome"
 
 local engines = {}
 --     g = "https://google.com?q=%s",
+--     ai = "https://www.google.com/search?aep=11&udm=50&q=%s"
 --     gh = "https://github.com/search?q=%s&type=repositories"
 -- }
 
 engines.g = "https://google.com/search?q=%s"
+engines.ai = "https://www.google.com/search?aep=11&udm=50&q=%s"
 engines.gh = "https://github.com/search?q=%s&type=repositories"
 settings.window.search_engines = engines
-settings.window.default_search_engine = "g"
+settings.window.default_search_engine = "ai"
 
 settings.window.new_window_size = "maximized"
 -- settings.set_setting("window.new_window_size", "maximized")
@@ -129,6 +131,11 @@ local webinspector = require "webinspector"
 
 -- Add uzbl-like form filling
 local formfiller = require "formfiller"
+formfiller.extend({
+    secret = function(key)
+        return io.popen("secret-tool lookup service luakit " .. key):read()
+    end
+})
 
 -- Add proxy support & manager
 local proxy = require "proxy"
@@ -165,157 +172,6 @@ local userscripts = require "userscripts"
 -- Add bookmarks support
 local bookmarks = require "bookmarks"
 local bookmarks_chrome = require "bookmarks_chrome"
-
--- Automatically sync/export bookmarks in Chromium/Chrome 'Bookmarks' format
-do
-    local function export_to_chrome()
-        local ok, err = pcall(function ()
-            if not bookmarks.db then bookmarks.init() end
-            if not bookmarks.db then return end
-            local rows = bookmarks.db:exec("SELECT * FROM bookmarks ORDER BY id ASC")
-            if not rows then return end
-
-            local function escape_json(s)
-                if not s then return "" end
-                return s:gsub("\\", "\\\\"):gsub('"', '\\"'):gsub("\n", "\\n"):gsub("\r", "\\r"):gsub("\t", "\\t")
-            end
-
-            -- Convert unix epoch to Chrome's timestamp (microseconds since Jan 1, 1601)
-            local function chrome_time(t)
-                t = t or os.time()
-                return string.format("%.0f", (t + 11644473600) * 1000000)
-            end
-
-            local folders = {}
-            local root_items = {}
-            local next_id = 100
-
-            for _, b in ipairs(rows) do
-                next_id = next_id + 1
-                local item_json = string.format([[
-            {
-               "date_added": %q,
-               "date_last_used": "0",
-               "id": %q,
-               "name": %q,
-               "type": "url",
-               "url": %q
-            }]],
-                    chrome_time(b.created),
-                    tostring(next_id),
-                    escape_json(#b.title > 0 and b.title or b.uri),
-                    escape_json(b.uri)
-                )
-
-                local tags = {}
-                if b.tags and #b.tags > 0 then
-                    for tag in b.tags:gmatch("%S+") do table.insert(tags, tag) end
-                end
-
-                if #tags == 0 then
-                    table.insert(root_items, item_json)
-                else
-                    for _, tag in ipairs(tags) do
-                        folders[tag] = folders[tag] or {}
-                        table.insert(folders[tag], item_json)
-                    end
-                end
-            end
-
-            local children = {}
-            for _, item in ipairs(root_items) do table.insert(children, item) end
-
-            for folder_name, items in pairs(folders) do
-                next_id = next_id + 1
-                table.insert(children, string.format([[
-            {
-               "children": [%s
-               ],
-               "date_added": %q,
-               "date_modified": %q,
-               "id": %q,
-               "name": %q,
-               "type": "folder"
-            }]],
-                    table.concat(items, ","),
-                    chrome_time(),
-                    chrome_time(),
-                    tostring(next_id),
-                    escape_json(folder_name)
-                ))
-            end
-
-            local full_json = string.format([[
-{
-   "checksum": "",
-   "roots": {
-      "bookmark_bar": {
-         "children": [%s
-         ],
-         "date_added": "13324567890000000",
-         "date_modified": %q,
-         "id": "1",
-         "name": "Bookmarks bar",
-         "type": "folder"
-      },
-      "other": {
-         "children": [],
-         "date_added": "13324567890000000",
-         "date_modified": "0",
-         "id": "2",
-         "name": "Other bookmarks",
-         "type": "folder"
-      },
-      "synced": {
-         "children": [],
-         "date_added": "13324567890000000",
-         "date_modified": "0",
-         "id": "3",
-         "name": "Mobile bookmarks",
-         "type": "folder"
-      }
-   },
-   "version": 1
-}
-]], table.concat(children, ","), chrome_time())
-
-            -- Primary target: ~/.local/share/luakit/Bookmarks
-            local targets = { luakit.data_dir .. "/Bookmarks" }
-
-            -- Also sync to standard Chromium-based browser profile dirs if installed
-            local home = os.getenv("HOME") or ""
-            local browser_dirs = {
-                home .. "/.config/google-chrome/Default",
-                home .. "/.config/chromium/Default",
-                home .. "/.config/BraveSoftware/Brave-Browser/Default",
-                home .. "/.config/vivaldi/Default",
-                home .. "/.config/microsoft-edge/Default",
-            }
-            for _, dir in ipairs(browser_dirs) do
-                if lfs.attributes(dir) then
-                    table.insert(targets, dir .. "/Bookmarks")
-                end
-            end
-
-            for _, path in ipairs(targets) do
-                local f = io.open(path, "w")
-                if f then
-                    f:write(full_json)
-                    f:close()
-                end
-            end
-        end)
-        if not ok then
-            msg.warn("export_to_chrome error: %s", err)
-        end
-    end
-
-    bookmarks.add_signal("add",    function () export_to_chrome() end)
-    bookmarks.add_signal("remove", function () export_to_chrome() end)
-    bookmarks.add_signal("update", function () export_to_chrome() end)
-    export_to_chrome()
-    luakit.idle_add(export_to_chrome)
-end
 
 -- Add download support
 local downloads = require "downloads"
@@ -393,73 +249,6 @@ local tab_favicons = require "tab_favicons"
 
 -- Add :view-source command
 local view_source = require "view_source"
-
--- Visual mode for keyboard text selection
-modes.new_mode("visual", {
-    enter = function (w)
-        w.view.enable_caret_browsing = true
-        w:set_prompt("-- VISUAL --")
-    end,
-})
-
-local function sel_mod(w, action, direction, granularity)
-    local js = string.format("window.getSelection().modify(%q, %q, %q)", action, direction, granularity)
-    w.view:eval_js(js, { no_return = true })
-end
-
-modes.add_binds("normal", {
-    { "v", "Enter visual mode to move cursor and select text.", function (w) w:set_mode("visual") end },
-})
-
-modes.add_binds("visual", {
-    { "<Escape>", "Exit visual mode.", function (w) w:set_mode() end },
-
-    -- Yank & Exit
-    { "y", "Yank selected text and exit.", function (w)
-        w.view:eval_js("window.getSelection().toString()", {
-            callback = function (text)
-                if text and #text > 0 then
-                    luakit.selection.clipboard = text
-                    luakit.selection.primary = text
-                    w:notify("Yanked: " .. text:sub(1, 50) .. (#text > 50 and "..." or ""))
-                end
-                w:set_mode()
-            end
-        })
-    end },
-    { "<Return>", "Yank selected text and exit.", function (w)
-        w:hit({}, "y")
-    end },
-
-    -- Navigation (Move cursor without selecting)
-    { "h", "Move cursor left.",          function (w) sel_mod(w, "move", "backward", "character") end },
-    { "l", "Move cursor right.",         function (w) sel_mod(w, "move", "forward",  "character") end },
-    { "k", "Move cursor up.",            function (w) sel_mod(w, "move", "backward", "line")      end },
-    { "j", "Move cursor down.",          function (w) sel_mod(w, "move", "forward",  "line")      end },
-    { "<Left>",  "Move cursor left.",    function (w) sel_mod(w, "move", "backward", "character") end },
-    { "<Right>", "Move cursor right.",   function (w) sel_mod(w, "move", "forward",  "character") end },
-    { "<Up>",    "Move cursor up.",      function (w) sel_mod(w, "move", "backward", "line")      end },
-    { "<Down>",  "Move cursor down.",    function (w) sel_mod(w, "move", "forward",  "line")      end },
-    { "w", "Jump word forward.",         function (w) sel_mod(w, "move", "forward",  "word")      end },
-    { "b", "Jump word backward.",        function (w) sel_mod(w, "move", "backward", "word")      end },
-    { "0", "Jump to start of line.",     function (w) sel_mod(w, "move", "backward", "lineboundary") end },
-    { "^", "Jump to start of line.",     function (w) sel_mod(w, "move", "backward", "lineboundary") end },
-
-    -- Selection (Extend highlight)
-    { "H", "Select left character.",     function (w) sel_mod(w, "extend", "backward", "character") end },
-    { "L", "Select right character.",    function (w) sel_mod(w, "extend", "forward",  "character") end },
-    { "K", "Select line up.",            function (w) sel_mod(w, "extend", "backward", "line")      end },
-    { "J", "Select line down.",          function (w) sel_mod(w, "extend", "forward",  "line")      end },
-    { "<Shift-Left>",  "Select left.",   function (w) sel_mod(w, "extend", "backward", "character") end },
-    { "<Shift-Right>", "Select right.",  function (w) sel_mod(w, "extend", "forward",  "character") end },
-    { "<Shift-Up>",    "Select line up.",function (w) sel_mod(w, "extend", "backward", "line")      end },
-    { "<Shift-Down>",  "Select line dn.",function (w) sel_mod(w, "extend", "forward",  "line")      end },
-    { "W", "Select word forward.",       function (w) sel_mod(w, "extend", "forward",  "word")      end },
-    { "B", "Select word backward.",      function (w) sel_mod(w, "extend", "backward", "word")      end },
-    { "$", "Select to end of line.",     function (w) sel_mod(w, "extend", "forward",  "lineboundary") end },
-    { ")", "Select sentence forward.",   function (w) sel_mod(w, "extend", "forward",  "sentence") end },
-    { "(", "Select sentence backward.",  function (w) sel_mod(w, "extend", "backward", "sentence") end },
-})
 
 -----------------------------
 -- End user script loading --
